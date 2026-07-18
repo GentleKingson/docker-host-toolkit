@@ -15,6 +15,16 @@ detect_platform() {
 }
 
 platform_supported() {
-    case "$PLATFORM_ID" in ubuntu|debian|fedora|centos|rhel|rocky|almalinux) return 0 ;; *) return 1 ;; esac
+    case "$PLATFORM_ARCH" in amd64|arm64) ;; *) return 1 ;; esac
+    command -v systemctl >/dev/null 2>&1 && [[ -d /run/systemd/system ]] || return 1
+    case "$PLATFORM_ID:$PLATFORM_VERSION" in
+        ubuntu:22.04|ubuntu:24.04|ubuntu:25.10|ubuntu:26.04|debian:12|debian:13|\
+        fedora:43|fedora:44|centos:9|centos:10|rhel:8*|rhel:9*|rhel:10*|\
+        rocky:8*|rocky:9*|rocky:10*|almalinux:8*|almalinux:9*|almalinux:10*) return 0 ;;
+        *) return 1 ;;
+    esac
 }
 
+platform_support_tier() {
+    case "$PLATFORM_ID" in rocky|almalinux) printf 'compatible' ;; *) printf 'official' ;; esac
+}

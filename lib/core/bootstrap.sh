@@ -22,6 +22,7 @@ source "$TOOLKIT_ROOT/menus/main-menu.sh"
 
 TOOLKIT_ASSUME_YES=0
 REMOVE_CONFLICTING_PACKAGES=0
+DELETE_TOOLKIT_REMOTE_USERS=0
 
 cleanup() { :; }
 on_interrupt() { printf '\n'; show_warning "操作已取消。"; exit 130; }
@@ -49,7 +50,10 @@ print_help() {
   --remote-user USER     远程 Docker 用户
   --public-key-file FILE SSH 公钥文件
   --client-name NAME     客户端名称
+  --remote-host HOST     Context 使用的可达主机名或 IP
+  --context-name NAME    Docker Context 名称
   --remove-conflicts     允许删除冲突软件包
+  --delete-remote-users  禁用远程访问时删除工具创建的用户
   --help                 显示帮助
 
 操作: install, status, diagnose, configure, update, cleanup, uninstall,
@@ -70,7 +74,7 @@ dispatch_action() {
         remote-enable) remote_enable "${REMOTE_USER:-dockeradmin}" "${PUBLIC_KEY_FILE:-}" "${CLIENT_NAME:-client}" ;;
         remote-status) remote_status ;;
         remote-disable) remote_disable ;;
-        context-export) context_show_commands "${REMOTE_USER:-}" "" "${CLIENT_NAME:-}" ;;
+        context-export) context_show_commands "${REMOTE_USER:-}" "${REMOTE_HOST:-}" "${CLIENT_NAME:-}" "${CONTEXT_NAME:-production}" ;;
         *) show_error "未知操作：$action"; print_help; return 2 ;;
     esac
 }
@@ -89,7 +93,10 @@ toolkit_bootstrap() {
             --remote-user) option_has_value "$@" || { show_error "--remote-user 缺少值"; return 2; }; REMOTE_USER=$2; shift 2 ;;
             --public-key-file) option_has_value "$@" || { show_error "--public-key-file 缺少值"; return 2; }; PUBLIC_KEY_FILE=$2; shift 2 ;;
             --client-name) option_has_value "$@" || { show_error "--client-name 缺少值"; return 2; }; CLIENT_NAME=$2; shift 2 ;;
+            --remote-host) option_has_value "$@" || { show_error "--remote-host 缺少值"; return 2; }; REMOTE_HOST=$2; shift 2 ;;
+            --context-name) option_has_value "$@" || { show_error "--context-name 缺少值"; return 2; }; CONTEXT_NAME=$2; shift 2 ;;
             --remove-conflicts) REMOVE_CONFLICTING_PACKAGES=1; shift ;;
+            --delete-remote-users) DELETE_TOOLKIT_REMOTE_USERS=1; shift ;;
             --help|-h) print_help; return ;;
             *) show_error "未知参数：$1"; print_help; return 2 ;;
         esac

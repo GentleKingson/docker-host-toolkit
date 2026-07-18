@@ -14,7 +14,7 @@ if "$ROOT/docker-toolkit.sh" --action not-real >/dev/null 2>&1; then
     exit 1
 fi
 
-for option in --action --remote-user --public-key-file --client-name; do
+for option in --action --remote-user --public-key-file --client-name --remote-host --context-name; do
     if "$ROOT/docker-toolkit.sh" "$option" >/dev/null 2>&1; then
         printf '%s unexpectedly accepted a missing value\n' "$option" >&2
         exit 1

@@ -58,18 +58,36 @@ docker_rpm_repository_url() {
 ensure_rpm_repository() {
     local manager=$1 repository_url=$2
     local repository_file=${DOCKER_RPM_REPO_FILE:-/etc/yum.repos.d/docker-ce.repo}
+    local dnf_major=4
     if [[ -s $repository_file ]] && grep -q '^\[docker-ce-stable\]' "$repository_file"; then
         return 0
     fi
-    if [[ $manager == dnf ]] && "$manager" config-manager addrepo --help >/dev/null 2>&1; then
-        "$manager" config-manager addrepo --from-repofile "$repository_url" --overwrite
-    else
-        if [[ $manager == dnf ]]; then
-            "$manager" install -y dnf-plugins-core
-        else
-            "$manager" install -y yum-utils
+    if [[ $manager == dnf ]]; then dnf_major=$(dnf_major_version "$manager") || return; fi
+    if [[ $manager == dnf && $dnf_major -ge 5 ]]; then
+        if ! "$manager" config-manager addrepo --help >/dev/null 2>&1; then
+            "$manager" install -y dnf5-plugins
         fi
+        "$manager" config-manager addrepo "--from-repofile=$repository_url" --overwrite
+    elif [[ $manager == dnf ]]; then
+        "$manager" install -y dnf-plugins-core
         "$manager" config-manager --add-repo "$repository_url"
+    else
+        "$manager" install -y yum-utils
+        "$manager" config-manager --add-repo "$repository_url"
+    fi
+}
+
+dnf_major_version() {
+    local manager=${1:-dnf} version
+    [[ $manager == dnf ]] || { printf '4'; return; }
+    version=$("$manager" --version 2>/dev/null | head -n 1)
+    if [[ $version == *dnf5* || $version == *DNF5* ]]; then
+        printf '5'
+    elif [[ $version =~ ([0-9]+)\. ]]; then
+        printf '%s' "${BASH_REMATCH[1]}"
+    else
+        show_error "无法识别 DNF 版本。"
+        return 3
     fi
 }
 

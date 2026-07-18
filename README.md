@@ -47,7 +47,7 @@ sudo ./docker-toolkit.sh \
 
 ## 安全原则
 
-- 修改 `/etc/docker/daemon.json` 前验证现有配置并创建带时间戳的备份。
+- 修改 `/etc/docker/daemon.json` 前执行 Docker 语义验证并创建备份；重启失败时自动恢复。
 - 清理、卸载和禁用远程访问要求明确确认。
 - 服务端仅保存 SSH 公钥和指纹，不保存私钥、密码或 Token。
 - Docker 的 `docker` 组等同于主机 root 权限，只应授予可信用户。
@@ -57,7 +57,7 @@ sudo ./docker-toolkit.sh \
 
 ## 支持平台
 
-首版支持使用 systemd 的 Ubuntu、Debian、Fedora、RHEL、CentOS、Rocky Linux 和 AlmaLinux。安装程序使用 Docker 官方软件源。其他 Linux 系统仍可使用部分状态检查功能。
+首版正式支持使用 systemd、`amd64` 或 `arm64` 的 Ubuntu、Debian、Fedora、RHEL 和 CentOS 当前维护版本。Rocky Linux 与 AlmaLinux 使用 CentOS 仓库，属于未经 Docker 官方验证的兼容性支持。其他 Linux 系统仍可使用部分状态检查功能。
 
 ## 开发
 

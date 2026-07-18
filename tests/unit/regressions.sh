@@ -22,25 +22,38 @@ source "$ROOT/lib/docker/engine.sh"
 
 COMMAND_LOG="$TEST_TMP/dnf.log"
 DNF5_AVAILABLE=0
+DNF_MAJOR=5
 DOCKER_RPM_REPO_FILE="$TEST_TMP/docker-ce.repo"
 dnf() {
     printf '%s\n' "$*" >>"$COMMAND_LOG"
+    if [[ ${1:-} == --version ]]; then
+        if ((DNF_MAJOR == 5)); then printf 'dnf5 version 5.2.0\n'; else printf '4.21.0\n'; fi
+        return
+    fi
     if [[ ${1:-} == config-manager && ${2:-} == addrepo && ${3:-} == --help ]]; then
         ((DNF5_AVAILABLE == 1))
         return
     fi
+    if [[ ${1:-} == install && $* == *dnf5-plugins* ]]; then DNF5_AVAILABLE=1; fi
     if [[ $* == *"--from-repofile"* ]]; then printf '[docker-ce-stable]\n' >"$DOCKER_RPM_REPO_FILE"; fi
 }
 
 DNF5_AVAILABLE=1
 ensure_rpm_repository dnf https://example.invalid/fedora.repo
 ensure_rpm_repository dnf https://example.invalid/fedora.repo
-grep -Fxq 'config-manager addrepo --from-repofile https://example.invalid/fedora.repo --overwrite' "$COMMAND_LOG" || fail "DNF5 repository command"
+grep -Fxq 'config-manager addrepo --from-repofile=https://example.invalid/fedora.repo --overwrite' "$COMMAND_LOG" || fail "DNF5 repository command"
 [[ $(grep -Fc -- '--from-repofile' "$COMMAND_LOG") -eq 1 ]] || fail "DNF5 repository is not idempotent"
 
 : >"$COMMAND_LOG"
 rm -f "$DOCKER_RPM_REPO_FILE"
 DNF5_AVAILABLE=0
+ensure_rpm_repository dnf https://example.invalid/fedora.repo
+grep -Fxq 'install -y dnf5-plugins' "$COMMAND_LOG" || fail "missing DNF5 plugin install"
+grep -Fxq 'config-manager addrepo --from-repofile=https://example.invalid/fedora.repo --overwrite' "$COMMAND_LOG" || fail "DNF5 command after plugin install"
+
+: >"$COMMAND_LOG"
+rm -f "$DOCKER_RPM_REPO_FILE"
+DNF_MAJOR=4
 ensure_rpm_repository dnf https://example.invalid/rhel.repo
 grep -Fxq 'install -y dnf-plugins-core' "$COMMAND_LOG" || fail "DNF4 plugin install"
 grep -Fxq 'config-manager --add-repo https://example.invalid/rhel.repo' "$COMMAND_LOG" || fail "DNF4 repository command"
@@ -113,6 +126,9 @@ export TOOLKIT_STATE_DIR
 source "$ROOT/modules/remote.sh"
 
 chown() { :; }
+id() {
+    if [[ ${1:-} == -gn ]]; then printf 'staff\n'; else command id "$@"; fi
+}
 auth_a="$TEST_TMP/alice.authorized_keys"
 printf 'ssh-ed25519 unrelated unrelated-key\n' >"$auth_a"
 managed_key_upsert "$auth_a" alice macbook 'ssh-ed25519 KEY_A old'
@@ -122,12 +138,15 @@ if grep -Fq 'KEY_A old' "$auth_a"; then fail "old key survived rotation"; fi
 [[ $(grep -Fc '# docker-host-toolkit:macbook' "$auth_a") -eq 1 ]] || fail "duplicate client markers"
 
 auth_b="$TEST_TMP/deploy.authorized_keys"
+auth_c="$TEST_TMP/tooluser.authorized_keys"
 printf 'ssh-ed25519 KEY_C a # docker-host-toolkit:workstation\n' >>"$auth_a"
 printf 'ssh-ed25519 KEY_D b # docker-host-toolkit:server\n' >"$auth_b"
+printf 'ssh-ed25519 KEY_E c # docker-host-toolkit:tool-client\n' >"$auth_c"
 mkdir -p "$REMOTE_STATE_DIR/clients"
-printf 'client=macbook\nuser=alice\n' >"$REMOTE_STATE_DIR/clients/macbook.env"
-printf 'client=workstation\nuser=alice\n' >"$REMOTE_STATE_DIR/clients/workstation.env"
-printf 'client=server\nuser=deploy\n' >"$REMOTE_STATE_DIR/clients/server.env"
+printf 'client=macbook\nuser=alice\ncreated_by_toolkit=0\ndocker_group_added_by_toolkit=1\n' >"$REMOTE_STATE_DIR/clients/macbook.env"
+printf 'client=workstation\nuser=alice\ncreated_by_toolkit=0\ndocker_group_added_by_toolkit=1\n' >"$REMOTE_STATE_DIR/clients/workstation.env"
+printf 'client=server\nuser=deploy\ncreated_by_toolkit=0\ndocker_group_added_by_toolkit=0\n' >"$REMOTE_STATE_DIR/clients/server.env"
+printf 'client=tool-client\nuser=tooluser\ncreated_by_toolkit=1\ndocker_group_added_by_toolkit=1\n' >"$REMOTE_STATE_DIR/clients/tool-client.env"
 printf 'enabled=1\n' >"$REMOTE_STATE_DIR/remote.env"
 
 require_root() { :; }
@@ -135,12 +154,25 @@ confirm_destructive_action() { return 0; }
 show_success() { :; }
 show_info() { :; }
 show_error() { printf '%s\n' "$*" >&2; }
+show_warning() { :; }
+DELETE_TOOLKIT_REMOTE_USERS=0
+gpasswd() { printf '%s\n' "$*" >>"$TEST_TMP/disable-gpasswd.log"; }
+usermod() { printf '%s\n' "$*" >>"$TEST_TMP/disable-usermod.log"; }
 remote_authorized_keys_path() {
-    case "$1" in alice) printf '%s' "$auth_a" ;; deploy) printf '%s' "$auth_b" ;; *) return 1 ;; esac
+    case "$1" in
+        alice) printf '%s' "$auth_a" ;;
+        deploy) printf '%s' "$auth_b" ;;
+        tooluser) printf '%s' "$auth_c" ;;
+        *) return 1 ;;
+    esac
 }
 
 remote_disable
-if grep -Fq '# docker-host-toolkit:' "$auth_a" "$auth_b"; then fail "managed keys survived disable"; fi
+if grep -Fq '# docker-host-toolkit:' "$auth_a" "$auth_b" "$auth_c"; then fail "managed keys survived disable"; fi
+grep -Fxq -- '-d alice docker' "$TEST_TMP/disable-gpasswd.log" || fail "tool-added docker group was not revoked"
+grep -Fxq -- '-d tooluser docker' "$TEST_TMP/disable-gpasswd.log" || fail "locked toolkit user retained docker group"
+if grep -Fq deploy "$TEST_TMP/disable-gpasswd.log"; then fail "pre-existing docker group was revoked"; fi
+grep -Fxq -- '-L tooluser' "$TEST_TMP/disable-usermod.log" || fail "tool-created user was not locked"
 [[ ! -e $REMOTE_STATE_DIR/clients && ! -e $REMOTE_STATE_DIR/remote.env ]] || fail "remote state survived disable"
 
 rollback_home="$TEST_TMP/rollback-home"
@@ -161,7 +193,7 @@ getent() {
     esac
 }
 id() {
-    if [[ ${1:-} == -nG ]]; then printf 'alice\n'; else return 0; fi
+    case "${1:-}" in -nG) printf 'alice\n' ;; -gn) printf 'staff\n' ;; *) return 0 ;; esac
 }
 usermod() { return 0; }
 gpasswd() { printf '%s\n' "$*" >"$TEST_TMP/gpasswd.log"; }
@@ -194,15 +226,31 @@ source "$ROOT/modules/context-export.sh"
 printf 'client=deploy-client\nuser=deploy\n' >"$REMOTE_STATE_DIR/clients/deploy-client.env"
 context_output=$(context_show_commands '' host.example deploy-client)
 grep -Fq 'ssh://deploy@host.example' <<<"$context_output" || fail "saved context user"
+if context_show_commands '' host.example 2>"$TEST_TMP/context-error.log"; then
+    fail "multiple clients did not require explicit selection"
+fi
+context_cli=$("$ROOT/docker-toolkit.sh" --action context-export --client-name deploy-client --remote-host host.example --context-name production-deploy)
+grep -Fq 'docker context create production-deploy' <<<"$context_cli" || fail "context name option"
+grep -Fq 'ssh://deploy@host.example' <<<"$context_cli" || fail "remote host option"
 
 # shellcheck source=lib/docker/daemon-config.sh
 source "$ROOT/lib/docker/daemon-config.sh"
 command_exists() { command -v "$1" >/dev/null 2>&1; }
+test_dockerd() {
+    local config="" previous="" argument
+    for argument in "$@"; do
+        [[ $previous == --config-file ]] && config=$argument
+        previous=$argument
+    done
+    [[ -n $config ]] || return 1
+    ! grep -Fq unknown-option "$config"
+}
+DOCKERD_BIN=test_dockerd
 DOCKER_DAEMON_CONFIG_FILE="$TEST_TMP/docker/daemon.json"
 fragment_one="$TEST_TMP/one.json"
 fragment_two="$TEST_TMP/two.json"
-printf '{"live-restore": true}\n' >"$fragment_one"
-printf '{"ipv6": true}\n' >"$fragment_two"
+printf '{"live-restore": true, "log-opts": {"max-size": "10m", "labels": "old"}}\n' >"$fragment_one"
+printf '{"ipv6": true, "log-opts": {"max-file": "3"}}\n' >"$fragment_two"
 target_source="$TEST_TMP/deleted-source.json"
 merge_daemon_json "$fragment_one"
 merge_daemon_json "$fragment_two"
@@ -210,8 +258,38 @@ python3 - "$DOCKER_DAEMON_CONFIG_FILE" <<'PY'
 import json, sys
 with open(sys.argv[1]) as f:
     config = json.load(f)
-assert config == {"ipv6": True, "live-restore": True}
+assert config["ipv6"] is True
+assert config["live-restore"] is True
+assert config["log-opts"] == {"labels": "old", "max-file": "3", "max-size": "10m"}
 PY
+
+cp "$DOCKER_DAEMON_CONFIG_FILE" "$TEST_TMP/daemon.expected"
+invalid_fragment="$TEST_TMP/invalid.json"
+printf '{"unknown-option": true}\n' >"$invalid_fragment"
+if merge_daemon_json "$invalid_fragment" 2>"$TEST_TMP/daemon-error.log"; then
+    fail "semantic daemon validation unexpectedly succeeded"
+fi
+cmp -s "$DOCKER_DAEMON_CONFIG_FILE" "$TEST_TMP/daemon.expected" || fail "invalid daemon config modified target"
+
+restart_fragment="$TEST_TMP/restart.json"
+printf '{"debug": true}\n' >"$restart_fragment"
+merge_daemon_json "$restart_fragment"
+# shellcheck source=modules/configure.sh
+source "$ROOT/modules/configure.sh"
+RESTART_COUNT=0
+systemctl() {
+    if [[ ${1:-} == restart && ${2:-} == docker ]]; then
+        RESTART_COUNT=$((RESTART_COUNT + 1))
+        ((RESTART_COUNT >= 2))
+        return
+    fi
+    return 1
+}
+if restart_docker_after_config 2>"$TEST_TMP/restart-error.log"; then
+    fail "restart rollback should report rejected configuration"
+fi
+cmp -s "$DOCKER_DAEMON_CONFIG_FILE" "$TEST_TMP/daemon.expected" || fail "restart failure did not restore daemon config"
+[[ $RESTART_COUNT -eq 2 ]] || fail "Docker service was not restarted after rollback"
 
 # shellcheck source=modules/cleanup.sh
 source "$ROOT/modules/cleanup.sh"

@@ -36,6 +36,9 @@ prepare_docker_install() {
 install_docker_standard() {
     require_root
     platform_supported || { show_error "不支持的系统：$PLATFORM_NAME"; return 3; }
+    if [[ $(platform_support_tier) == compatible ]]; then
+        show_warning "$PLATFORM_NAME 使用 CentOS 兼容仓库，Docker 官方不验证此衍生发行版。"
+    fi
     if command_exists docker; then show_warning "检测到 Docker 已安装：$(docker --version 2>/dev/null || true)"; fi
     show_install_plan
     confirm_action "确认开始安装？" || { show_info "已取消。"; return; }

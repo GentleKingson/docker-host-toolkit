@@ -17,7 +17,10 @@ remote_authorized_keys_path() {
 }
 
 managed_key_upsert() {
-    local auth=$1 user=$2 client=$3 key=$4 temp marker
+    local auth=$1 user=$2 client=$3 key=$4 temp marker primary_group source=/dev/null
+    [[ ! -L $auth ]] || return 1
+    if [[ -f $auth ]]; then source=$auth; fi
+    primary_group=$(id -gn "$user") || return 1
     marker="# docker-host-toolkit:${client}"
     temp=$(mktemp "${auth}.tmp.XXXXXX")
     if ! awk -v marker="$marker" -v replacement="$key $marker" '
@@ -31,19 +34,21 @@ managed_key_upsert() {
         }
         { print }
         END { if (!written) print replacement }
-    ' "$auth" >"$temp"; then
+    ' "$source" >"$temp"; then
         rm -f "$temp"
         return 1
     fi
-    if ! chmod 0600 "$temp" || ! chown "$user:$user" "$temp" || ! mv -f "$temp" "$auth"; then
+    if ! chmod 0600 "$temp" || ! chown "$user:$primary_group" "$temp" || ! mv -f "$temp" "$auth"; then
         rm -f "$temp"
         return 1
     fi
 }
 
 managed_key_remove() {
-    local auth=$1 user=$2 client=$3 temp marker
+    local auth=$1 user=$2 client=$3 temp marker primary_group
+    [[ ! -L $auth ]] || return 1
     [[ -f $auth ]] || return 0
+    primary_group=$(id -gn "$user") || return 1
     marker="# docker-host-toolkit:${client}"
     temp=$(mktemp "${auth}.tmp.XXXXXX")
     if ! awk -v marker="$marker" '
@@ -55,7 +60,7 @@ managed_key_remove() {
         rm -f "$temp"
         return 1
     fi
-    if ! chmod 0600 "$temp" || ! chown "$user:$user" "$temp" || ! mv -f "$temp" "$auth"; then
+    if ! chmod 0600 "$temp" || ! chown "$user:$primary_group" "$temp" || ! mv -f "$temp" "$auth"; then
         rm -f "$temp"
         return 1
     fi
@@ -82,8 +87,9 @@ remote_enable() {
     command_exists sshd || { show_error "OpenSSH Server 未安装。"; return 4; }
     sshd -t || { show_error "sshd 配置验证失败，未修改任何远程权限。"; return 4; }
 
-    local fingerprint key home auth previous_state previous_user="" previous_auth=""
+    local fingerprint key home auth previous_state previous_user="" previous_auth="" primary_group
     local user_existed=0 group_member=0 auth_existed=0 previous_auth_existed=0
+    local created_by_toolkit=0 group_added_by_toolkit=0 previous_created=0 previous_group_added=0
     local state_existed=0 remote_state_existed=0 transaction client_temp remote_temp
     fingerprint=$(ssh-keygen -lf "$key_file" | awk '{print $2}')
     key=$(<"$key_file")
@@ -91,6 +97,14 @@ remote_enable() {
     previous_state="$REMOTE_STATE_DIR/clients/$client.env"
     if [[ -r $previous_state ]]; then
         previous_user=$(awk -F= '$1=="user" {print $2}' "$previous_state")
+        previous_created=$(awk -F= '$1=="created_by_toolkit" {print $2}' "$previous_state")
+        previous_group_added=$(awk -F= '$1=="docker_group_added_by_toolkit" {print $2}' "$previous_state")
+        previous_created=${previous_created:-0}
+        previous_group_added=${previous_group_added:-0}
+    fi
+    if [[ -n $previous_user && $previous_user != "$user" ]]; then
+        show_error "客户端 $client 已绑定用户 $previous_user；请先禁用远程访问再更换用户。"
+        return 4
     fi
 
     transaction=$(mktemp -d)
@@ -98,9 +112,6 @@ remote_enable() {
     if [[ -e $REMOTE_STATE_DIR/remote.env ]]; then cp -p "$REMOTE_STATE_DIR/remote.env" "$transaction/remote.env"; remote_state_existed=1; fi
     client_temp=$(mktemp "$REMOTE_STATE_DIR/clients/.client.XXXXXX")
     remote_temp=$(mktemp "$REMOTE_STATE_DIR/.remote.XXXXXX")
-    printf 'client=%s\nuser=%s\nfingerprint=%s\nadded_at=%s\nstatus=active\n' \
-        "$client" "$user" "$fingerprint" "$(date '+%Y-%m-%dT%H:%M:%S%z')" >"$client_temp"
-    printf 'enabled=1\n' >"$remote_temp"
 
     if id "$user" >/dev/null 2>&1; then
         user_existed=1
@@ -109,7 +120,20 @@ remote_enable() {
         rm -rf "$transaction" "$client_temp" "$remote_temp"
         show_error "创建远程用户失败。"
         return 4
+    else
+        created_by_toolkit=1
+        group_added_by_toolkit=1
     fi
+    if ((user_existed == 1 && group_member == 0)); then group_added_by_toolkit=1; fi
+    if [[ $previous_user == "$user" ]]; then
+        if ((previous_created == 1)); then created_by_toolkit=1; fi
+        if ((previous_group_added == 1)); then group_added_by_toolkit=1; fi
+    fi
+
+    printf 'client=%s\nuser=%s\nfingerprint=%s\ncreated_by_toolkit=%s\ndocker_group_added_by_toolkit=%s\nadded_at=%s\nstatus=active\n' \
+        "$client" "$user" "$fingerprint" "$created_by_toolkit" "$group_added_by_toolkit" \
+        "$(date '+%Y-%m-%dT%H:%M:%S%z')" >"$client_temp"
+    printf 'enabled=1\n' >"$remote_temp"
 
     home=$(getent passwd "$user" | cut -d: -f6)
     if [[ -z $home ]]; then
@@ -120,6 +144,18 @@ remote_enable() {
         show_error "无法确定远程用户主目录，未启用远程访问。"
         return 4
     fi
+    primary_group=$(id -gn "$user") || {
+        if ((user_existed == 0)); then userdel -r "$user" >/dev/null 2>&1 || true; fi
+        rm -rf "$transaction" "$client_temp" "$remote_temp"
+        show_error "无法确定远程用户主组，未启用远程访问。"
+        return 4
+    }
+    if [[ -L $home/.ssh || -L $home/.ssh/authorized_keys ]]; then
+        if ((user_existed == 0)); then userdel -r "$user" >/dev/null 2>&1 || true; fi
+        rm -rf "$transaction" "$client_temp" "$remote_temp"
+        show_error "拒绝使用符号链接形式的 .ssh 或 authorized_keys。"
+        return 4
+    fi
     auth="$home/.ssh/authorized_keys"
     if [[ -e $auth ]]; then cp -p "$auth" "$transaction/authorized_keys"; auth_existed=1; fi
     if [[ -n $previous_user && $previous_user != "$user" ]] && previous_auth=$(remote_authorized_keys_path "$previous_user"); then
@@ -128,8 +164,7 @@ remote_enable() {
 
     if ! {
         usermod -aG docker "$user" &&
-        install -d -m 0700 -o "$user" -g "$user" "$home/.ssh" &&
-        touch "$auth" && chown "$user:$user" "$auth" && chmod 0600 "$auth" &&
+        install -d -m 0700 -o "$user" -g "$primary_group" "$home/.ssh" &&
         { [[ -z $previous_auth ]] || managed_key_remove "$previous_auth" "$previous_user" "$client"; } &&
         managed_key_upsert "$auth" "$user" "$client" "$key" &&
         { systemctl reload sshd 2>/dev/null || systemctl reload ssh; } &&
@@ -183,17 +218,56 @@ remote_disable() {
         show_info "远程访问尚未配置。"
         return
     fi
-    confirm_destructive_action "将删除工具登记的客户端公钥，但不会删除用户。" || return 0
-    local user auth file client
+    confirm_destructive_action "将撤销工具登记的客户端公钥和由工具授予的 docker 组权限；工具创建的账户将被锁定。" || return 0
+    local user auth file client users_file created group_added state_user value nologin
+    users_file=$(mktemp)
     for file in "$REMOTE_STATE_DIR"/clients/*.env; do
         [[ -e $file ]] || continue
         client=$(awk -F= '$1=="client" {print $2}' "$file")
         user=$(awk -F= '$1=="user" {print $2}' "$file")
-        [[ -n $client && -n $user ]] || { show_error "客户端状态文件无效：$file"; return 4; }
+        [[ -n $client && -n $user ]] || { rm -f "$users_file"; show_error "客户端状态文件无效：$file"; return 4; }
+        printf '%s\n' "$user" >>"$users_file"
         if auth=$(remote_authorized_keys_path "$user"); then
-            managed_key_remove "$auth" "$user" "$client"
+            managed_key_remove "$auth" "$user" "$client" || { rm -f "$users_file"; show_error "撤销 $user 的 SSH 密钥失败。"; return 4; }
         fi
     done
+
+    nologin=/usr/sbin/nologin
+    [[ -x $nologin ]] || nologin=/sbin/nologin
+    while IFS= read -r user; do
+        [[ -n $user ]] || continue
+        created=0
+        group_added=0
+        for file in "$REMOTE_STATE_DIR"/clients/*.env; do
+            [[ -e $file ]] || continue
+            state_user=$(awk -F= '$1=="user" {print $2}' "$file")
+            [[ $state_user == "$user" ]] || continue
+            value=$(awk -F= '$1=="created_by_toolkit" {print $2}' "$file")
+            if [[ ${value:-0} == 1 ]]; then created=1; fi
+            value=$(awk -F= '$1=="docker_group_added_by_toolkit" {print $2}' "$file")
+            if [[ ${value:-0} == 1 ]]; then group_added=1; fi
+        done
+
+        if ((created == 1)); then
+            if ((DELETE_TOOLKIT_REMOTE_USERS == 1)); then
+                userdel -r "$user" || { rm -f "$users_file"; show_error "删除工具创建的用户 $user 失败，状态已保留。"; return 4; }
+            else
+                if ! usermod -L "$user" || ! usermod -s "$nologin" "$user"; then
+                    rm -f "$users_file"
+                    show_error "锁定工具创建的用户 $user 失败，状态已保留。"
+                    return 4
+                fi
+                if ((group_added == 1)); then
+                    gpasswd -d "$user" docker >/dev/null || { rm -f "$users_file"; show_error "撤销 $user 的 docker 组权限失败，状态已保留。"; return 4; }
+                fi
+            fi
+        elif ((group_added == 1)); then
+            gpasswd -d "$user" docker >/dev/null || { rm -f "$users_file"; show_error "撤销 $user 的 docker 组权限失败，状态已保留。"; return 4; }
+        else
+            show_warning "用户 $user 原本已拥有 docker 组权限，工具未修改该既有权限。"
+        fi
+    done < <(sort -u "$users_file")
+    rm -f "$users_file"
     rm -rf "$REMOTE_STATE_DIR/clients" "$REMOTE_STATE_DIR/remote.env"
-    show_success "工具登记的远程访问已禁用。"
+    show_success "工具管理的 SSH 密钥和由工具授予的 Docker 权限已撤销。"
 }
