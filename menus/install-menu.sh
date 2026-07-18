@@ -9,9 +9,8 @@ install_menu() {
         case $choice in
             1) install_docker_standard; pause_menu ;;
             2) show_install_plan; pause_menu ;;
-            3) update_docker; pause_menu ;;
+            3) repair_docker_installation; pause_menu ;;
             0) return ;;
         esac
     done
 }
-

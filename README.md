@@ -32,6 +32,9 @@ sudo ./install.sh
 ```bash
 sudo ./docker-toolkit.sh --action install --yes
 
+# 仅在明确允许删除发行版冲突包时使用
+sudo ./docker-toolkit.sh --action install --yes --remove-conflicts
+
 sudo ./docker-toolkit.sh \
   --action remote-enable \
   --remote-user dockeradmin \
