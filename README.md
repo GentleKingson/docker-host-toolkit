@@ -66,4 +66,6 @@ sudo ./docker-toolkit.sh \
 ./scripts/test.sh
 ```
 
-Apache-2.0 Licensed.
+## License
+
+Licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE).

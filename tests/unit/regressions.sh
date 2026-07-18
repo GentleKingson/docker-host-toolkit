@@ -226,6 +226,11 @@ source "$ROOT/modules/context-export.sh"
 printf 'client=deploy-client\nuser=deploy\n' >"$REMOTE_STATE_DIR/clients/deploy-client.env"
 context_output=$(context_show_commands '' host.example deploy-client)
 grep -Fq 'ssh://deploy@host.example' <<<"$context_output" || fail "saved context user"
+ipv6_context_output=$(context_show_commands deploy '2001:db8::1' deploy-client)
+grep -Fq 'ssh://deploy@\[2001:db8::1\]' <<<"$ipv6_context_output" || fail "IPv6 context URI brackets"
+if context_show_commands 'deploy;echo unsafe' host.example 2>"$TEST_TMP/context-user-error.log"; then
+    fail "unsafe context user was accepted"
+fi
 if context_show_commands '' host.example 2>"$TEST_TMP/context-error.log"; then
     fail "multiple clients did not require explicit selection"
 fi

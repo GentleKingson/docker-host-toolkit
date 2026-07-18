@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 
 detect_endpoint() {
-    hostname -I 2>/dev/null | awk '{print $1}' || hostname -f
+    local endpoint
+    endpoint=$(hostname -I 2>/dev/null | awk '{print $1}') || true
+    [[ -n $endpoint ]] || endpoint=$(hostname -f)
+    printf '%s' "$endpoint"
 }
 
 context_saved_user() {
@@ -36,6 +39,11 @@ resolve_context_user() {
     printf 'dockeradmin'
 }
 
+validate_context_user() {
+    local user=$1
+    [[ $user =~ ^[a-z_][a-z0-9_-]*$ ]] || { show_error "远程用户名无效：$user"; return 4; }
+}
+
 validate_context_endpoint() {
     local host=$1 name=$2 candidate=$1
     if [[ $candidate == \[*\] ]]; then
@@ -46,36 +54,53 @@ validate_context_endpoint() {
     [[ $name =~ ^[A-Za-z0-9._-]+$ ]] || { show_error "Context 名称无效：$name"; return 4; }
 }
 
+context_uri_host() {
+    local host=$1
+    if [[ $host == \[*\] ]]; then
+        printf '%s' "$host"
+    elif [[ $host == *:* ]]; then
+        printf '[%s]' "$host"
+    else
+        printf '%s' "$host"
+    fi
+}
+
 context_show_commands() {
-    local user=${1:-} host=${2:-$(detect_endpoint)} client=${3:-} name=${4:-production}
+    local user=${1:-} host=${2:-$(detect_endpoint)} client=${3:-} name=${4:-production} uri_host ssh_host
     user=$(resolve_context_user "$user" "$client") || return
+    validate_context_user "$user" || return
     validate_context_endpoint "$host" "$name" || return
-    cat <<EOF
-请在客户端执行：
-
-docker context create $name --docker "host=ssh://$user@$host"
-docker --context $name version
-docker --context $name info
-
-SSH 测试：ssh $user@$host docker version
-EOF
+    uri_host=$(context_uri_host "$host")
+    ssh_host=${host#\[}
+    ssh_host=${ssh_host%\]}
+    printf '请在客户端执行：\n\n'
+    printf 'docker context create %q --docker %q\n' "$name" "host=ssh://$user@$uri_host"
+    printf 'docker --context %q version\n' "$name"
+    printf 'docker --context %q info\n\n' "$name"
+    printf 'SSH 测试：ssh %q docker version\n' "$user@$ssh_host"
 }
 
 context_export_json() {
-    local output=${1:-"$PWD/docker-context.json"} user=${2:-} host=${3:-$(detect_endpoint)} client=${4:-}
+    local output=${1:-"$PWD/docker-context.json"} user=${2:-} host=${3:-$(detect_endpoint)} client=${4:-} uri_host ssh_host
     user=$(resolve_context_user "$user" "$client") || return
+    validate_context_user "$user" || return
     validate_context_endpoint "$host" production || return
+    uri_host=$(context_uri_host "$host")
+    ssh_host=${host#\[}
+    ssh_host=${ssh_host%\]}
     printf '{\n  "context_name": "production",\n  "docker_host": "ssh://%s@%s",\n  "ssh_test": "ssh %s@%s docker version"\n}\n' \
-        "$user" "$host" "$user" "$host" >"$output"
+        "$user" "$uri_host" "$user" "$ssh_host" >"$output"
     chmod 0600 "$output"
     show_success "接入信息已导出：$output"
 }
 
 context_export_script() {
-    local output=${1:-"$PWD/setup-docker-context.sh"} user=${2:-} host=${3:-$(detect_endpoint)} client=${4:-}
+    local output=${1:-"$PWD/setup-docker-context.sh"} user=${2:-} host=${3:-$(detect_endpoint)} client=${4:-} uri_host
     user=$(resolve_context_user "$user" "$client") || return
+    validate_context_user "$user" || return
     validate_context_endpoint "$host" production || return
-    sed -e "s|@CONTEXT_NAME@|production|g" -e "s|@DOCKER_HOST_URI@|ssh://$user@$host|g" \
+    uri_host=$(context_uri_host "$host")
+    sed -e "s|@CONTEXT_NAME@|production|g" -e "s|@DOCKER_HOST_URI@|ssh://$user@$uri_host|g" \
         "$TOOLKIT_ROOT/templates/context-client.sh.template" >"$output"
     chmod 0700 "$output"
     show_success "客户端脚本已生成：$output"
