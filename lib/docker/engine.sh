@@ -7,7 +7,9 @@ remove_conflicting_packages() {
         ubuntu|debian)
             local pkg
             for pkg in docker.io docker-doc docker-compose podman-docker containerd runc; do
-                dpkg-query -W "$pkg" >/dev/null 2>&1 && apt-get remove -y "$pkg" || true
+                if dpkg-query -W "$pkg" >/dev/null 2>&1; then
+                    apt-get remove -y "$pkg"
+                fi
             done
             ;;
     esac

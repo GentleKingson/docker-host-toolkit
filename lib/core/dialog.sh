@@ -7,5 +7,8 @@ show_warning() { _color && printf '\033[33m警告：%s\033[0m\n' "$*" || printf 
 show_error() { _color && printf '\033[31m错误：%s\033[0m\n' "$*" >&2 || printf '错误：%s\n' "$*" >&2; }
 show_success() { _color && printf '\033[32m成功：%s\033[0m\n' "$*" || printf '成功：%s\n' "$*"; }
 show_step() { printf '[%s/%s] %s\n' "$1" "$2" "$3"; }
-pause_menu() { [[ -t 0 ]] && read -r -p $'\n按 Enter 键继续...' _ || true; }
-
+pause_menu() {
+    if [[ -t 0 ]]; then
+        read -r -p $'\n按 Enter 键继续...' _ || true
+    fi
+}

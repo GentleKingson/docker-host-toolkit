@@ -28,7 +28,9 @@ install_docker_standard() {
     systemctl start docker
     show_step 4 5 "配置用户权限"
     local login_user=${SUDO_USER:-}
-    [[ -n $login_user && $login_user != root ]] && usermod -aG docker "$login_user" || true
+    if [[ -n $login_user && $login_user != root ]]; then
+        usermod -aG docker "$login_user"
+    fi
     show_step 5 5 "验证安装"
     docker version >/dev/null
     docker compose version >/dev/null
@@ -36,4 +38,3 @@ install_docker_standard() {
     log_event INFO "Docker installation completed"
     show_success "Docker 安装完成。${login_user:+用户 $login_user 需重新登录后获得 docker 组权限。}"
 }
-
