@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+CONTEXT_NAME="@CONTEXT_NAME@"
+DOCKER_HOST_URI="@DOCKER_HOST_URI@"
+
+if docker context inspect "$CONTEXT_NAME" >/dev/null 2>&1; then
+    docker context update "$CONTEXT_NAME" --docker "host=$DOCKER_HOST_URI"
+else
+    docker context create "$CONTEXT_NAME" --docker "host=$DOCKER_HOST_URI"
+fi
+
+docker --context "$CONTEXT_NAME" info
+

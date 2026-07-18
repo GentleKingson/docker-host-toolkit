@@ -1,1 +1,66 @@
-# docker-host-toolkit
+# Docker Host Toolkit
+
+面向 Linux 的交互式 Docker 安装、配置、诊断与远程管理脚本工具箱。
+
+Docker Host Toolkit 使用纯 Bash 菜单，不安装全局命令，也不依赖 `dialog`、`fzf` 等终端 UI。它可以安装 Docker Engine、Compose 和 Buildx，检查主机状态，安全合并 `daemon.json`，并通过 SSH 为 Docker Context 准备远程节点。
+
+## 快速开始
+
+```bash
+git clone https://github.com/GentleKingson/docker-host-toolkit.git
+cd docker-host-toolkit
+sudo ./docker-toolkit.sh
+```
+
+兼容入口：
+
+```bash
+sudo ./install.sh
+```
+
+查看状态和快速诊断不需要 root：
+
+```bash
+./docker-toolkit.sh --action status
+./docker-toolkit.sh --action diagnose
+```
+
+## 非交互模式
+
+非交互入口主要面向自动化和测试。修改系统的操作仍会检查 root 权限。
+
+```bash
+sudo ./docker-toolkit.sh --action install --yes
+
+sudo ./docker-toolkit.sh \
+  --action remote-enable \
+  --remote-user dockeradmin \
+  --client-name macbook \
+  --public-key-file ./macbook.pub \
+  --yes
+```
+
+可用操作：`install`、`status`、`diagnose`、`configure`、`update`、`cleanup`、`uninstall`、`remote-enable`、`remote-status`、`remote-disable`、`context-export`。
+
+## 安全原则
+
+- 修改 `/etc/docker/daemon.json` 前验证现有配置并创建带时间戳的备份。
+- 清理、卸载和禁用远程访问要求明确确认。
+- 服务端仅保存 SSH 公钥和指纹，不保存私钥、密码或 Token。
+- Docker 的 `docker` 组等同于主机 root 权限，只应授予可信用户。
+- Docker Context 使用 SSH 传输，不会开放未经 TLS 保护的 TCP daemon 端口。
+
+更多信息见 [架构](docs/architecture.md)、[远程访问](docs/remote-access.md)和[安全说明](docs/security.md)。
+
+## 支持平台
+
+首版支持使用 systemd 的 Ubuntu、Debian、Fedora、RHEL、CentOS、Rocky Linux 和 AlmaLinux。安装程序使用 Docker 官方软件源。其他 Linux 系统仍可使用部分状态检查功能。
+
+## 开发
+
+```bash
+./scripts/lint.sh
+./scripts/test.sh
+```
+
+Apache-2.0 Licensed.
