@@ -6,11 +6,12 @@ validate_json_file() {
 }
 
 merge_daemon_json() {
-    local fragment=$1 target=/etc/docker/daemon.json temp backup=""
+    local fragment=$1 target=${DOCKER_DAEMON_CONFIG_FILE:-/etc/docker/daemon.json}
+    local temp backup="" target_source=""
     require_root
     command_exists python3 || { show_error "合并 daemon.json 需要 python3。"; return 4; }
     validate_json_file "$fragment" || { show_error "提供的配置不是有效 JSON。"; return 4; }
-    install -d -m 0755 /etc/docker
+    install -d -m 0755 "$(dirname "$target")"
     temp=$(mktemp)
     if [[ -f $target ]]; then
         validate_json_file "$target" || { rm -f "$temp"; show_error "现有 daemon.json 无效，未做修改。"; return 4; }
@@ -32,4 +33,3 @@ PY
     rm -f "$temp" "${temp}.current"
     show_success "配置已合并。${backup:+备份：$backup}"
 }
-
